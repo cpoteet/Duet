@@ -15,6 +15,20 @@ window.finishStreaming = () => {
   document.getElementById("controls").replaceChildren();
 };
 
+// ChatGPT keeps composer controls mounted and hides the idle ones with the
+// hidden attribute, so a finished response can leave its Stop button in the
+// form, hidden, until the composer is rebuilt.
+window.hideStreamingControl = (keepStreamingStatus = false) => {
+  if (!keepStreamingStatus) document.getElementById("message").setAttribute("data-is-streaming", "false");
+  for (const button of document.querySelectorAll("#controls button")) button.hidden = true;
+};
+
+// A wrapper with display: contents has no layout box of its own, so layout
+// checks report it as not rendered even while its children are on screen.
+window.setMessageDisplay = value => {
+  document.getElementById("message").style.display = value;
+};
+
 window.setUnrelatedStop = enabled => {
   const controls = document.getElementById("unrelated-controls");
   controls.replaceChildren();

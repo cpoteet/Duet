@@ -185,15 +185,23 @@ enum NotificationScript {
           let wasGenerating = false;
           let generatingSince = 0;
           let lastEvaluation = 0;
+          // ChatGPT keeps composer controls mounted and hides idle ones with
+          // the hidden attribute, so after a response its Stop button stays in
+          // the form, hidden, until the composer is rebuilt. A Stop button
+          // counts only while it's rendered. A streaming status is page state,
+          // not a control, so it counts whatever its layout: an element with
+          // display: contents has no box and would fail the rendered check.
+          const isRendered = element => element.checkVisibility({ visibilityProperty: true });
+          const isActiveIndicator = element => !(element instanceof HTMLButtonElement) || isRendered(element);
           const evaluateState = () => {
             lastEvaluation = Date.now();
             let generating = false;
             try {
-              generating = indicatorSelectors.some(selector => document.querySelector(selector));
+              generating = indicatorSelectors.some(selector => Array.from(document.querySelectorAll(selector)).some(isActiveIndicator));
               if (!generating) {
                 generating = composerSelectors.some(selector => Array.from(document.querySelectorAll(selector)).some(composer => {
                   const scope = composer.closest(controlScopeSelector);
-                  return scope && controlSelectors.some(controlSelector => scope.querySelector(controlSelector));
+                  return scope && controlSelectors.some(controlSelector => Array.from(scope.querySelectorAll(controlSelector)).some(isRendered));
                 }));
               }
             } catch (_) {}

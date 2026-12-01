@@ -2714,6 +2714,22 @@ struct HostLifecycleTests {
             )
         }
 
+        let completionsBeforeHiddenStop = presenter.completions.count
+        _ = try await evaluate("(window.startStreaming('Stop'), true)", in: webView) as Bool
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await evaluate("(window.hideStreamingControl(), true)", in: webView) as Bool
+        let hiddenStopDeadline = Date().addingTimeInterval(1)
+        while Date() < hiddenStopDeadline, presenter.completions.count <= completionsBeforeHiddenStop {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        expect(
+            presenter.completions.count == completionsBeforeHiddenStop + 1,
+            "\(service.title): a Stop button hidden but left mounted must report completion when it hides",
+            failures: &failures
+        )
+        _ = try await evaluate("(window.finishStreaming(), true)", in: webView) as Bool
+        try await Task.sleep(for: .milliseconds(100))
+
         let expectedCompletionCount = presenter.completions.count
         _ = try await evaluate("(window.startStreaming('Stop generating'), true)", in: webView) as Bool
         try await Task.sleep(for: .milliseconds(60))
@@ -2746,6 +2762,27 @@ struct HostLifecycleTests {
                 "Claude: the streaming status must report completion without a stop button",
                 failures: &failures
             )
+
+            // The streaming status is a state, not a control: it must keep
+            // counting even on an element with no layout box of its own.
+            _ = try await evaluate("(window.setMessageDisplay('contents'), true)", in: webView) as Bool
+            _ = try await evaluate("(window.startStreaming('Stop', true), true)", in: webView) as Bool
+            try await Task.sleep(for: .milliseconds(300))
+            _ = try await evaluate("(window.hideStreamingControl(true), true)", in: webView) as Bool
+            try await Task.sleep(for: .milliseconds(300))
+            expect(
+                presenter.completions.count == expectedCompletionCount + 2,
+                "Claude: a streaming status on a display: contents element must keep the response generating",
+                failures: &failures
+            )
+            _ = try await evaluate("(window.finishStreaming(), true)", in: webView) as Bool
+            try await Task.sleep(for: .milliseconds(100))
+            expect(
+                presenter.completions.count == expectedCompletionCount + 3,
+                "Claude: clearing a display: contents streaming status must report one completion",
+                failures: &failures
+            )
+            _ = try await evaluate("(window.setMessageDisplay(''), true)", in: webView) as Bool
         }
     }
 

@@ -1,4 +1,4 @@
-The screenshots and Quick Prompt demo are captures of Duet 2.2. The Duet icon matches
+The screenshots and Quick Prompt demo are captures of Duet. The Duet icon matches
 Resources/DuetIcon.png in this repo and is resized for use on the website.
 Duet assets use LICENSE.md.
 

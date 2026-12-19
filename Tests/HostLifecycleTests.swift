@@ -2259,20 +2259,37 @@ struct HostLifecycleTests {
             webView.navigationDelegate = nil
             webView.stopLoading()
         }
+        // Models Claude's page drop overlay: capture listeners on the body
+        // remember the element a file drag last entered, and the overlay
+        // clears only on `dragend`, `pointerdown`, a `drop` that reaches the
+        // body, or a `dragleave` from that same element.
         let fixtureHTML = """
         <html><body>
+          <div id="composer"><p id="drop-target">Composer</p></div>
           <input type="file" data-testid="file-upload" multiple>
           <script>
             window.__duetFileChangeCount = 0;
-            window.__duetDropOverlayVisible = true;
+            window.__duetDropOverlayVisible = false;
             document.querySelector('[data-testid="file-upload"]').addEventListener('change', () => {
               window.__duetFileChangeCount += 1;
             });
-            document.body.addEventListener('dragleave', event => {
-              if (event.dataTransfer?.types.includes('Files') && event.relatedTarget === null) {
-                window.__duetDropOverlayVisible = false;
-              }
-            });
+            let dragTarget;
+            const hasFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+            const reset = () => {
+              if (!dragTarget) return;
+              dragTarget = undefined;
+              window.__duetDropOverlayVisible = false;
+            };
+            for (const type of ['dragenter', 'dragover', 'dragleave', 'drop', 'dragend', 'pointerdown']) {
+              document.body.addEventListener(type, event => {
+                if (type === 'dragend' || type === 'pointerdown') return reset();
+                if (!hasFiles(event)) return;
+                const [target] = event.composedPath();
+                if (type === 'drop') setTimeout(reset);
+                else if (type === 'dragleave') { if (target === dragTarget) reset(); }
+                else { dragTarget = target; window.__duetDropOverlayVisible = true; }
+              }, true);
+            }
           </script>
         </body></html>
         """
@@ -2287,11 +2304,18 @@ struct HostLifecycleTests {
             (() => {
               const transfer = new DataTransfer();
               transfer.items.add(new File(['Duet'], 'duet-drop.txt', { type: 'text/plain' }));
-              const event = new Event('drop', { bubbles: true, cancelable: true });
-              Object.defineProperty(event, 'dataTransfer', { value: transfer });
-              document.body.dispatchEvent(event);
+              const dropTarget = document.getElementById('drop-target');
+              const dragEvent = type => {
+                const event = new Event(type, { bubbles: true, cancelable: true });
+                Object.defineProperty(event, 'dataTransfer', { value: transfer });
+                return event;
+              };
+              dropTarget.dispatchEvent(dragEvent('dragenter'));
+              const overlayShown = window.__duetDropOverlayVisible === true;
+              const event = dragEvent('drop');
+              dropTarget.dispatchEvent(event);
               const input = document.querySelector('[data-testid="file-upload"]');
-              return event.defaultPrevented &&
+              return overlayShown && event.defaultPrevented &&
                 input.files?.length === 1 &&
                 input.files[0].name === 'duet-drop.txt' &&
                 window.__duetFileChangeCount === 1 &&

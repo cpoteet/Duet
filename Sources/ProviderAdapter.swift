@@ -106,6 +106,9 @@ struct ProviderAdapter {
     /// Its file picker reads the standard input `files` list and works. Route
     /// user-initiated file drops through that same provider-owned input.
     ///
+    /// Because the drop stops here, Claude's overlay is cleared with a
+    /// synthetic `dragend`, which its drag tracker treats as the end of a drag.
+    ///
     /// The input lookup stays: the fix is to hand files to that exact input,
     /// and WebKit has no native way to name it. It uses Claude's test ID.
     func fileDropCompatibilityScript() -> String? {
@@ -123,12 +126,10 @@ struct ProviderAdapter {
           };
           const containsFiles = event =>
             Array.from(event.dataTransfer?.types || []).includes('Files');
-          const clearProviderDropOverlay = dataTransfer => {
-            if (!document.body) return;
-            const dragLeave = new Event('dragleave', { bubbles: true, cancelable: true });
-            Object.defineProperty(dragLeave, 'dataTransfer', { value: dataTransfer });
-            Object.defineProperty(dragLeave, 'relatedTarget', { value: null });
-            document.body.dispatchEvent(dragLeave);
+          // Dispatched at the drop target so every ancestor's drag tracker sees it.
+          const endProviderDrag = target => {
+            const node = target instanceof Node && target.isConnected ? target : document.body;
+            node?.dispatchEvent(new Event('dragend', { bubbles: true }));
           };
 
           window.addEventListener('dragover', event => {
@@ -153,7 +154,7 @@ struct ProviderAdapter {
             event.stopImmediatePropagation();
             input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
             input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-            clearProviderDropOverlay(event.dataTransfer);
+            endProviderDrag(event.target);
           }, true);
         })();
         """

@@ -74,6 +74,12 @@ struct DuetApp: App {
                     applicationDelegate.showQuickPrompt()
                 }
             }
+            CommandGroup(replacing: .help) {
+                Button("Duet Help") {
+                    NSWorkspace.shared.open(URL(string: "https://duet.siolon.com/#guide")!)
+                }
+                .keyboardShortcut("?")
+            }
         }
 
         Settings {

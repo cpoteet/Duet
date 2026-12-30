@@ -886,7 +886,8 @@ final class BrowserHostView: NSView {
     // while it is mounted so a cached SwiftUI host cannot keep a released
     // provider page and its WebContent process alive.
     private weak var hostedWebView: WKWebView?
-    private var acceptsKeyboardInput = true
+    private var isShown = true
+    private var isPageReady = false
     private var windowAttachmentTask: Task<Void, Never>?
     private var isWaitingForRegistration = false
     var onWindowAttachment: (() -> Void)?
@@ -924,6 +925,7 @@ final class BrowserHostView: NSView {
     }
 
     func install(_ webView: WKWebView) {
+        applyVisibility(to: webView)
         // Check where the view actually is, not what this host last held:
         // another host may have taken it since. During a quick switch
         // between layouts SwiftUI keeps the outgoing host alive, so a host
@@ -941,9 +943,20 @@ final class BrowserHostView: NSView {
         resignHostedFirstResponderIfNeeded()
     }
 
-    func setAcceptsKeyboardInput(_ acceptsKeyboardInput: Bool) {
-        self.acceptsKeyboardInput = acceptsKeyboardInput
+    func setShown(_ isShown: Bool, isPageReady: Bool) {
+        self.isShown = isShown
+        self.isPageReady = isPageReady
+        if let hostedWebView, hostedWebView.superview === self {
+            applyVisibility(to: hostedWebView)
+        }
         resignHostedFirstResponderIfNeeded()
+    }
+
+    /// Hidden pages stop drawing, but one nobody has seen loaded must keep drawing or its first reveal is blank for 200 to 400 ms.
+    private func applyVisibility(to webView: WKWebView) {
+        let providerWebView = webView as? ProviderWebView
+        if isShown { providerWebView?.hasBeenSeenLoaded = isPageReady }
+        webView.isHidden = !isShown && providerWebView?.hasBeenSeenLoaded != false
     }
 
     func clear() {
@@ -1029,7 +1042,7 @@ final class BrowserHostView: NSView {
     }
 
     private func resignHostedFirstResponderIfNeeded() {
-        guard !acceptsKeyboardInput else { return }
+        guard !isShown else { return }
         resignHostedFirstResponder()
     }
 
@@ -1062,6 +1075,7 @@ final class ProviderWebView: WKWebView {
     var reservesFocusForPrompt: () -> Bool = { false }
     var onRefusedFocus: () -> Void = {}
     var onLeftSuperview: () -> Void = {}
+    var hasBeenSeenLoaded = false
     private var isTakingFocusForKeyPress = false
 
     /// Makes this view first responder in its window for Duet's own input,
@@ -1142,13 +1156,13 @@ final class ProviderWebView: WKWebView {
 
 struct BrowserView: NSViewRepresentable {
     @ObservedObject var browser: BrowserController
-    let acceptsKeyboardInput: Bool
+    let isShown: Bool
     let onMounted: () -> Void
 
     func makeNSView(context: Context) -> BrowserHostView {
         let host = BrowserHostView()
         configure(host)
-        host.setAcceptsKeyboardInput(acceptsKeyboardInput)
+        host.setShown(isShown, isPageReady: browser.phase == .ready)
         return host
     }
 
@@ -1157,7 +1171,7 @@ struct BrowserView: NSViewRepresentable {
         if browser.webView == nil {
             nsView.clear()
         }
-        nsView.setAcceptsKeyboardInput(acceptsKeyboardInput)
+        nsView.setShown(isShown, isPageReady: browser.phase == .ready)
         // The same host survives a release and re-prepare of its web view
         // (Quick Prompt does this), so every update re-attaches and reports
         // the mount again. Both steps do nothing when nothing changed.

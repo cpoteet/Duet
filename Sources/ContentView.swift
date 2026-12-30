@@ -25,12 +25,10 @@ extension FocusedValues {
 struct ContentView: View {
     @ObservedObject var appState: AppState
     @State private var isPreparingPromptDispatch = false
-    @AppStorage("splitViewRatio") private var splitViewRatio = 0.5
     @AppStorage(AppPreferenceKey.keepProvidersLoaded) private var keepProvidersLoaded = false
     @State private var splitViewResetID = 0
     @State private var toast: DispatchToast?
     @State private var toastDismissal: Task<Void, Never>?
-    @FocusState private var isDrawerPromptFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     private let minimumPaneWidth: CGFloat = 280
@@ -49,7 +47,11 @@ struct ContentView: View {
             } else {
                 browserAreaWithToast
                 if appState.isPromptDrawerOpen {
-                    promptDrawer
+                    PromptDrawer(
+                        appState: appState,
+                        draft: appState.promptDraft,
+                        isPreparingPromptDispatch: $isPreparingPromptDispatch
+                    )
                 }
             }
         }
@@ -133,7 +135,7 @@ struct ContentView: View {
             .accessibilityLabel("Dismiss Duet \(update.version) update")
         }
         .background(.thinMaterial)
-        .overlay(alignment: .bottom) { hairline }
+        .overlay(alignment: .bottom) { Hairline(palette: palette) }
     }
 
     private var launchChooser: some View {
@@ -248,7 +250,7 @@ struct ContentView: View {
     private var equalizePaneWidthsAction: PaneWidthEqualizer? {
         guard appState.isSplitView, !appState.hasActiveOperations else { return nil }
         return PaneWidthEqualizer {
-            splitViewRatio = 0.5
+            SplitViewRatio.stored = 0.5
             splitViewResetID += 1
         }
     }
@@ -261,16 +263,13 @@ struct ContentView: View {
                     servicePane(.chatGPT)
                         .frame(minWidth: minimumPaneWidth)
                         .background {
-                            NativeSplitRatioRestorer(
-                                ratio: splitViewRatio,
-                                minimumPaneWidth: minimumPaneWidth
-                            )
+                            NativeSplitRatioRestorer(minimumPaneWidth: minimumPaneWidth)
                         }
                         .onGeometryChange(for: CGFloat.self) { pane in
                             pane.size.width
                         } action: { _, width in
                             guard width > 0, proxy.size.width > 0 else { return }
-                            splitViewRatio = Double(width / proxy.size.width)
+                            SplitViewRatio.stored = Double(width / proxy.size.width)
                         }
                     servicePane(.claude)
                         .frame(minWidth: minimumPaneWidth)
@@ -340,134 +339,10 @@ struct ContentView: View {
         ObservedServicePane(
             service: service,
             browser: appState.browser(for: service),
-            acceptsKeyboardInput: appState.isSplitView || appState.selectedService == service
+            isShown: appState.isSplitView || appState.selectedService == service
         ) {
             appState.browserDidMount(service)
         }
-    }
-
-    private var promptDrawer: some View {
-        expandedComposer
-        .background(.thinMaterial)
-        .overlay(alignment: .top) { hairline }
-        .task(id: appState.isSplitView) {
-            // A layout change rebuilds the panes around the drawer. Take focus
-            // once the panes report a mount, not after the animation: taking
-            // down the outgoing panes only moves focus that a page still
-            // holds, and by then the drawer has it.
-            let userFocusEvents = UserFocusEventMonitor()
-            defer { userFocusEvents.stop() }
-            _ = await appState.waitForWorkspaceMount(for: appState.isSplitView ? .both : .current)
-            // Stop retrying once a send is under way, as after Send to Both
-            // from one pane: the send takes focus for its page to fill it and
-            // press Return, then gives focus back to the drawer itself.
-            // Retrying would pull focus out of the page mid-fill.
-            await PromptFocus.take(
-                setFocused: { isDrawerPromptFocused = $0 },
-                isFocused: { isDrawerPromptFocused && !appState.providerPageHoldsKeyboardFocus },
-                userMovedFocus: {
-                    userFocusEvents.sawUserFocusEvent || !appState.activeDispatchServices.isEmpty
-                }
-            )
-        }
-        .onChange(of: appState.promptFocusRequest) {
-            // The focus state may still read true after a page took first
-            // responder, and setting it to true again would do nothing.
-            // Clear it, then set it on the next turn.
-            isDrawerPromptFocused = false
-            Task { isDrawerPromptFocused = true }
-        }
-    }
-
-    private var expandedComposer: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Prompt")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    appState.isPromptDrawerOpen = false
-                } label: {
-                    Label("Close", systemImage: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(palette.secondaryText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Close shared prompt")
-            }
-
-            TextEditor(text: $appState.prompt)
-                .focused($isDrawerPromptFocused)
-                .font(.system(size: 15))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(minHeight: 70, maxHeight: 85)
-                .background(palette.textField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(palette.fieldBorder, lineWidth: 1)
-                }
-
-            HStack {
-                if isPreparingPromptDispatch || !appState.activeDispatchServices.isEmpty {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(appState.dispatchProgressMessage)
-                        .font(.caption)
-                        .foregroundStyle(palette.secondaryText)
-                }
-                Spacer()
-                if !appState.isSplitView {
-                    Button("Send to Both") {
-                        sendFromDrawer(to: .both)
-                    }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.return, modifiers: [.command, .option])
-                    .disabled(!canSend(to: .both))
-
-                    Button("Send to \(appState.selectedService.title)") {
-                        sendFromDrawer(to: .current)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: [.command])
-                    .disabled(!canSend(to: .current))
-                } else {
-                    Button("Send to Both") {
-                        sendFromDrawer(to: .both)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: [.command])
-                    .disabled(!canSend(to: .both))
-                }
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-    }
-
-    private func sendFromDrawer(to target: PromptTarget) {
-        guard canSend(to: target) else { return }
-        let draft = appState.capturePromptDraft()
-        isPreparingPromptDispatch = true
-        Task {
-            defer { isPreparingPromptDispatch = false }
-            guard await appState.preparePromptDrawerWorkspace(for: target) else {
-                appState.reportWorkspaceUnavailable(for: target)
-                return
-            }
-            _ = await appState.send(draft: draft, to: target)
-        }
-    }
-
-    private func canSend(to target: PromptTarget) -> Bool {
-        hasPromptText && !isPreparingPromptDispatch && appState.canSend(to: target)
-    }
-
-    private var hasPromptText: Bool {
-        !appState.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func dispatchToast(_ toast: DispatchToast) -> some View {
@@ -563,19 +438,156 @@ struct ContentView: View {
             toast = nil
         }
     }
+}
 
-    private var hairline: some View {
+private struct PromptDrawer: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject var draft: PromptDraft
+    @Binding var isPreparingPromptDispatch: Bool
+    @FocusState private var isDrawerPromptFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: AppPalette { AppPalette(scheme: colorScheme) }
+
+    var body: some View {
+        expandedComposer
+        .background(.thinMaterial)
+        .overlay(alignment: .top) { Hairline(palette: palette) }
+        .task(id: appState.isSplitView) {
+            // A layout change rebuilds the panes around the drawer. Take focus
+            // once the panes report a mount, not after the animation: taking
+            // down the outgoing panes only moves focus that a page still
+            // holds, and by then the drawer has it.
+            let userFocusEvents = UserFocusEventMonitor()
+            defer { userFocusEvents.stop() }
+            _ = await appState.waitForWorkspaceMount(for: appState.isSplitView ? .both : .current)
+            // Stop retrying once a send is under way, as after Send to Both
+            // from one pane: the send takes focus for its page to fill it and
+            // press Return, then gives focus back to the drawer itself.
+            // Retrying would pull focus out of the page mid-fill.
+            await PromptFocus.take(
+                setFocused: { isDrawerPromptFocused = $0 },
+                isFocused: { isDrawerPromptFocused && !appState.providerPageHoldsKeyboardFocus },
+                userMovedFocus: {
+                    userFocusEvents.sawUserFocusEvent || !appState.activeDispatchServices.isEmpty
+                }
+            )
+        }
+        .onChange(of: appState.promptFocusRequest) {
+            // The focus state may still read true after a page took first
+            // responder, and setting it to true again would do nothing.
+            // Clear it, then set it on the next turn.
+            isDrawerPromptFocused = false
+            Task { isDrawerPromptFocused = true }
+        }
+    }
+
+    private var expandedComposer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Prompt")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    appState.isPromptDrawerOpen = false
+                } label: {
+                    Label("Close", systemImage: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Close shared prompt")
+            }
+
+            TextEditor(text: $draft.text)
+                .focused($isDrawerPromptFocused)
+                .font(.system(size: 15))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(minHeight: 70, maxHeight: 85)
+                .background(palette.textField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(palette.fieldBorder, lineWidth: 1)
+                }
+
+            HStack {
+                if isPreparingPromptDispatch || !appState.activeDispatchServices.isEmpty {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(appState.dispatchProgressMessage)
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+                if !appState.isSplitView {
+                    Button("Send to Both") {
+                        sendFromDrawer(to: .both)
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.return, modifiers: [.command, .option])
+                    .disabled(!canSend(to: .both))
+
+                    Button("Send to \(appState.selectedService.title)") {
+                        sendFromDrawer(to: .current)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .disabled(!canSend(to: .current))
+                } else {
+                    Button("Send to Both") {
+                        sendFromDrawer(to: .both)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .disabled(!canSend(to: .both))
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private func sendFromDrawer(to target: PromptTarget) {
+        guard canSend(to: target) else { return }
+        let draft = appState.capturePromptDraft()
+        isPreparingPromptDispatch = true
+        Task {
+            defer { isPreparingPromptDispatch = false }
+            guard await appState.preparePromptDrawerWorkspace(for: target) else {
+                appState.reportWorkspaceUnavailable(for: target)
+                return
+            }
+            _ = await appState.send(draft: draft, to: target)
+        }
+    }
+
+    private func canSend(to target: PromptTarget) -> Bool {
+        hasPromptText && !isPreparingPromptDispatch && appState.canSend(to: target)
+    }
+
+    private var hasPromptText: Bool {
+        !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+private struct Hairline: View {
+    let palette: AppPalette
+
+    var body: some View {
         Rectangle()
             .fill(palette.border)
             .frame(height: 1)
     }
-
 }
 
 private struct ObservedServicePane: View {
     let service: ChatService
     @ObservedObject var browser: BrowserController
-    let acceptsKeyboardInput: Bool
+    let isShown: Bool
     let onMounted: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -583,7 +595,7 @@ private struct ObservedServicePane: View {
 
     var body: some View {
         ZStack {
-            BrowserView(browser: browser, acceptsKeyboardInput: acceptsKeyboardInput, onMounted: onMounted)
+            BrowserView(browser: browser, isShown: isShown, onMounted: onMounted)
                 .id(service)
             if browser.phase == .verificationRequired {
                 verificationNotice
@@ -662,12 +674,19 @@ private struct DispatchToast: Identifiable, Equatable {
     }
 }
 
+/// Read and written directly, not through `@AppStorage`, which would redraw the workspace on every frame of a resize.
+private enum SplitViewRatio {
+    static var stored: Double {
+        get { UserDefaults.standard.object(forKey: AppPreferenceKey.splitViewRatio) as? Double ?? 0.5 }
+        set { UserDefaults.standard.set(newValue, forKey: AppPreferenceKey.splitViewRatio) }
+    }
+}
+
 private struct NativeSplitRatioRestorer: NSViewRepresentable {
-    let ratio: Double
     let minimumPaneWidth: CGFloat
 
     func makeNSView(context: Context) -> SplitRatioMarkerView {
-        SplitRatioMarkerView(ratio: ratio, minimumPaneWidth: minimumPaneWidth)
+        SplitRatioMarkerView(ratio: SplitViewRatio.stored, minimumPaneWidth: minimumPaneWidth)
     }
 
     func updateNSView(_ nsView: SplitRatioMarkerView, context: Context) { }

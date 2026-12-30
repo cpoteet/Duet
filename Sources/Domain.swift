@@ -5,6 +5,7 @@ enum AppPreferenceKey {
     static let responseCompletionNotifications = "responseCompletionNotifications"
     static let startupDestination = "startupDestination"
     static let lastWorkspaceDestination = "lastWorkspaceDestination"
+    static let splitViewRatio = "splitViewRatio"
 }
 
 enum StartupDestination: String, CaseIterable, Identifiable {

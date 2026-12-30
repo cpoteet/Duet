@@ -411,11 +411,30 @@ struct HostLifecycleTests {
         focusHost.install(focusedWebView)
         let acceptedWebViewFocus = focusWindow.makeFirstResponder(focusedWebView)
         expect(acceptedWebViewFocus, "Retained-pane focus test could not focus its web view")
-        focusHost.setAcceptsKeyboardInput(false)
+        focusHost.setShown(false, isPageReady: true)
         expect(
             focusWindow.firstResponder !== focusedWebView,
             "An inactive retained pane should resign keyboard focus"
         )
+        expect(focusedWebView.isHidden, "An inactive retained pane should hide its page so it stops drawing")
+        let takeoverHost = BrowserHostView(frame: focusHost.bounds)
+        takeoverHost.install(focusedWebView)
+        expect(!focusedWebView.isHidden, "A pane that takes over a hidden page should show it")
+        focusHost.setShown(false, isPageReady: true)
+        expect(!focusedWebView.isHidden, "A pane must not hide a page that has moved to another pane")
+
+        let unseenHost = BrowserHostView(frame: focusHost.bounds)
+        let unseenWebView = ProviderWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        unseenHost.setShown(false, isPageReady: true)
+        unseenHost.install(unseenWebView)
+        expect(!unseenWebView.isHidden, "A page nobody has seen should keep drawing so its first reveal isn't blank")
+        unseenHost.setShown(true, isPageReady: false)
+        unseenHost.setShown(false, isPageReady: false)
+        unseenHost.setShown(false, isPageReady: true)
+        expect(!unseenWebView.isHidden, "A page left while it was still loading should keep drawing")
+        unseenHost.setShown(true, isPageReady: true)
+        unseenHost.setShown(false, isPageReady: true)
+        expect(unseenWebView.isHidden, "A page should hide once it has been seen loaded and left")
 
         let detachedFocusHost = BrowserHostView(frame: focusWindow.contentView?.bounds ?? .zero)
         let detachedFocusedWebView = WKWebView(frame: detachedFocusHost.bounds, configuration: WKWebViewConfiguration())
@@ -988,7 +1007,11 @@ struct HostLifecycleTests {
 
         let promptDrawerState = AppState()
         promptDrawerState.isPromptDrawerOpen = true
+        var workspaceUpdates = 0
+        let workspaceObservation = promptDrawerState.objectWillChange.sink { workspaceUpdates += 1 }
         promptDrawerState.prompt = "First prompt"
+        expect(workspaceUpdates == 0, "Typing in the shared drawer must not update the whole workspace")
+        workspaceObservation.cancel()
         let submittedDraft = promptDrawerState.capturePromptDraft()
         promptDrawerState.prompt = "Second unsent draft"
         promptDrawerState.clearPrompt(ifUnchanged: submittedDraft)

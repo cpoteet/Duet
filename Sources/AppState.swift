@@ -7,6 +7,15 @@ struct PromptDraftSnapshot {
     let revision: Int
 }
 
+/// The shared drawer's text. Kept out of `AppState`'s published values so typing updates only the drawer.
+@MainActor
+final class PromptDraft: ObservableObject {
+    @Published var text = "" {
+        didSet { revision &+= 1 }
+    }
+    private(set) var revision = 0
+}
+
 private struct MountWaiter {
     let services: Set<ChatService>
     let continuation: CheckedContinuation<Bool, Never>
@@ -20,9 +29,6 @@ final class AppState: ObservableObject {
         didSet { reservePromptFocus() }
     }
     @Published private(set) var isLaunchChooserVisible = true
-    @Published var prompt = "" {
-        didSet { promptRevision &+= 1 }
-    }
     @Published private(set) var activeDispatchServices: Set<ChatService> = []
     /// Providers whose send is waiting for the page's message box to load.
     @Published private(set) var servicesWaitingForComposer: Set<ChatService> = []
@@ -31,8 +37,13 @@ final class AppState: ObservableObject {
     @Published private(set) var updateAvailable: UpdateInfo?
     @Published private(set) var promptFocusRequest = 0
 
+    let promptDraft = PromptDraft()
+    var prompt: String {
+        get { promptDraft.text }
+        set { promptDraft.text = newValue }
+    }
+
     private let browsers: [ChatService: BrowserController]
-    private var promptRevision = 0
     private var keepsProvidersLoaded = false
     private var mountedBrowserServices: Set<ChatService> = []
     private var mountWaiters: [UUID: MountWaiter] = [:]
@@ -214,11 +225,11 @@ final class AppState: ObservableObject {
     }
 
     func capturePromptDraft() -> PromptDraftSnapshot {
-        PromptDraftSnapshot(text: prompt, revision: promptRevision)
+        PromptDraftSnapshot(text: prompt, revision: promptDraft.revision)
     }
 
     func clearPrompt(ifUnchanged draft: PromptDraftSnapshot) {
-        guard promptRevision == draft.revision, prompt == draft.text else { return }
+        guard promptDraft.revision == draft.revision, prompt == draft.text else { return }
         prompt = ""
         isPromptDrawerOpen = false
     }
